@@ -1,23 +1,30 @@
 /**
- * Bottom status bar entry: the signed-in account's credit balance.
+ * Composer-dock entry: the signed-in account's credit balance.
  *
- * The bar reads the same `account` Remote the Settings → Account page uses,
- * so it needs no API key and sends nothing to the model. It shows the summed
- * topped-up and granted balance and reveals the split, the account name, and
- * the last refresh time while the pointer or keyboard focus rests on it.
+ * The pill reads the same `account` Remote the Settings → Account page uses,
+ * so it needs no API key and sends nothing to the model. It re-reads every
+ * five seconds while a task runs and every minute at rest, highlights the
+ * amount when a new balance lands, and opens a detail panel on hover, focus,
+ * or click. Preferences live in the browser and are edited in Settings.
  */
 window.__ModuleLoader__.load({
   id: '@local/check-funds',
   factory(require) {
     const React = require('react')
+    const ReactDOM = require('react-dom')
     const h = React.createElement
 
     /** Locale namespace owned by this plugin. */
     const NS = 'check-funds'
-    /** Balance re-read cadence while the page is visible. */
-    const REFRESH_MS = 60 * 1000
-    /** Identifier of the hover detail, referenced by the trigger's description. */
-    const DETAIL_ID = 'check-funds-detail'
+    /** Panel the trigger's accessible description points at. */
+    const PANEL_ID = 'check-funds-panel'
+    /** Preference document in browser storage. */
+    const PREF_KEY = 'check-funds.preferences'
+    /** Refresh cadence while a task runs and while the session is at rest. */
+    const FAST_MS = 5 * 1000
+    const SLOW_MS = 60 * 1000
+    /** How long the amount stays highlighted after a new reading. */
+    const FLASH_MS = 700
 
     const en = {
       title: 'Credit balance',
@@ -25,6 +32,16 @@ window.__ModuleLoader__.load({
       granted: 'Granted',
       updated: 'Updated',
       unavailable: 'Balance unavailable',
+      details: 'Balance details',
+      'settings.refresh.title': 'Balance refresh',
+      'settings.refresh.description': 'How often the composer balance is re-read. While working polls every 5 seconds during a running task and every 60 seconds at rest.',
+      'settings.refresh.auto': 'While working',
+      'settings.refresh.fast': 'Every 5 s',
+      'settings.refresh.slow': 'Every 60 s',
+      'settings.flash.title': 'Balance highlight',
+      'settings.flash.description': 'Briefly highlight the amount in the composer when a new balance arrives.',
+      'settings.flash.on': 'On',
+      'settings.flash.off': 'Off',
     }
     const zh = {
       title: '账户余额',
@@ -32,6 +49,16 @@ window.__ModuleLoader__.load({
       granted: '赠金余额',
       updated: '更新于',
       unavailable: '余额不可用',
+      details: '余额详情',
+      'settings.refresh.title': '余额刷新',
+      'settings.refresh.description': '撰写区余额的重新读取频率。“工作中”会在任务运行时每 5 秒读取一次，空闲时每 60 秒读取一次。',
+      'settings.refresh.auto': '工作中',
+      'settings.refresh.fast': '每 5 秒',
+      'settings.refresh.slow': '每 60 秒',
+      'settings.flash.title': '余额高亮',
+      'settings.flash.description': '新的余额到达时，短暂高亮撰写区中的金额。',
+      'settings.flash.on': '开',
+      'settings.flash.off': '关',
     }
     const ru = {
       title: 'Баланс кредитов',
@@ -39,12 +66,70 @@ window.__ModuleLoader__.load({
       granted: 'Бонусы',
       updated: 'Обновлено',
       unavailable: 'Баланс недоступен',
+      details: 'Детали баланса',
+      'settings.refresh.title': 'Обновление баланса',
+      'settings.refresh.description': 'Как часто перечитывать баланс в композере. «Во время работы» — раз в 5 секунд, пока идёт задача, и раз в 60 секунд в покое.',
+      'settings.refresh.auto': 'Во время работы',
+      'settings.refresh.fast': 'Каждые 5 с',
+      'settings.refresh.slow': 'Каждые 60 с',
+      'settings.flash.title': 'Подсветка баланса',
+      'settings.flash.description': 'Кратко подсвечивать сумму в композере, когда приходит новый баланс.',
+      'settings.flash.on': 'Вкл',
+      'settings.flash.off': 'Выкл',
     }
+
+    const REFRESH_MODES = ['auto', '5s', '60s']
+    const DEFAULT_PREFERENCES = { refresh: 'auto', flash: true }
 
     /** Units of 1e-16 in one currency unit: enough for Platform's 16-decimal wallet strings. */
     const UNIT_SCALE = 16
     /** Units in one cent (0.01), used to truncate the shown amount. */
     const CENT_UNITS = 10n ** BigInt(UNIT_SCALE - 2)
+
+    /**
+     * Read the browser-held preferences, accepting only known values.
+     * @returns {{ refresh: string, flash: boolean }} normalized preferences.
+     */
+    function readPreferences() {
+      try {
+        const raw = window.localStorage.getItem(PREF_KEY)
+        if (raw === null) return { ...DEFAULT_PREFERENCES }
+        const parsed = JSON.parse(raw)
+        return {
+          refresh: REFRESH_MODES.includes(parsed.refresh) ? parsed.refresh : DEFAULT_PREFERENCES.refresh,
+          flash: typeof parsed.flash === 'boolean' ? parsed.flash : DEFAULT_PREFERENCES.flash,
+        }
+      } catch {
+        return { ...DEFAULT_PREFERENCES }
+      }
+    }
+
+    /**
+     * One preference document shared by the pill and the Settings rows.
+     * @returns {{ getSnapshot: () => object, subscribe: (listener: () => void) => () => void, update: (patch: object) => void }}
+     */
+    function createPreferences() {
+      let value = readPreferences()
+      const listeners = new Set()
+      return {
+        getSnapshot: () => value,
+        subscribe: (listener) => {
+          listeners.add(listener)
+          return () => {
+            listeners.delete(listener)
+          }
+        },
+        update: (patch) => {
+          value = { ...value, ...patch }
+          try {
+            window.localStorage.setItem(PREF_KEY, JSON.stringify(value))
+          } catch {
+            // A browser without storage keeps the change for this page only.
+          }
+          for (const listener of listeners) listener()
+        },
+      }
+    }
 
     /**
      * Parse a Platform decimal balance string into signed 1e-16 units, keeping
@@ -145,11 +230,12 @@ window.__ModuleLoader__.load({
 
     /**
      * Own the balance read cycle: one request at a time, restarted by account
-     * changes, window focus, and the visible-window timer.
+     * changes, preferences, window focus, session activity, and the timer.
      * @param {object} ctx - Client plugin context.
-     * @returns {{ getSnapshot: () => object, subscribe: (listener: () => void) => () => void, dispose: () => void }}
+     * @param {object} preferences - shared preference document.
+     * @returns {{ getSnapshot: () => object, subscribe: (listener: () => void) => () => void, setRunning: (running: boolean) => void, attach: () => void, detach: () => void, dispose: () => void }}
      */
-    function createReader(ctx) {
+    function createReader(ctx, preferences) {
       let snapshot = { status: 'idle' }
       /** Display identity of the current credential, read once per sign-in. */
       let identity
@@ -158,6 +244,8 @@ window.__ModuleLoader__.load({
       let reading = false
       let again = false
       let disposed = false
+      let attached = false
+      let running = false
       let generation = 0
 
       const publish = (next) => {
@@ -170,6 +258,12 @@ window.__ModuleLoader__.load({
         return state.view !== undefined && state.view.status === 'credential-stored' && !state.failed
       }
       const metadata = () => ctx.accountUi.clientMetadata(ctx.locale.getSnapshot().active)
+      const delay = () => {
+        const mode = preferences.getSnapshot().refresh
+        if (mode === '5s') return FAST_MS
+        if (mode === '60s') return SLOW_MS
+        return running ? FAST_MS : SLOW_MS
+      }
       const clearTimer = () => {
         if (timer === undefined) return
         clearTimeout(timer)
@@ -177,11 +271,11 @@ window.__ModuleLoader__.load({
       }
       const schedule = () => {
         clearTimer()
-        if (disposed || !visible() || !signedIn()) return
+        if (disposed || !attached || !visible() || !signedIn()) return
         timer = setTimeout(() => {
           timer = undefined
           void read()
-        }, REFRESH_MS)
+        }, delay())
       }
 
       /** Read the balance once, then the display identity when it is still unknown. */
@@ -259,19 +353,23 @@ window.__ModuleLoader__.load({
         if (!disposed) void read()
       }
       const onFocus = () => {
-        if (!disposed) void read()
+        if (!disposed && attached) void read()
       }
       const onVisibility = () => {
         if (disposed) return
         if (document.visibilityState === 'hidden') clearTimer()
-        else void read()
+        else if (attached) void read()
       }
+      const unsubscribePreferences = preferences.subscribe(() => {
+        if (disposed || !attached) return
+        clearTimer()
+        void read()
+      })
 
       ctx.on('account-ui/change', onAccountChange)
       ctx.on('account-ui/refresh', onRefresh)
       if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility)
       if (typeof window !== 'undefined') window.addEventListener('focus', onFocus)
-      void read()
 
       return {
         getSnapshot: () => snapshot,
@@ -281,9 +379,29 @@ window.__ModuleLoader__.load({
             listeners.delete(listener)
           }
         },
+        /** A running session tightens the cadence and reads on the transition. */
+        setRunning: (next) => {
+          if (running === next) return
+          running = next
+          if (!attached || disposed) return
+          clearTimer()
+          void read()
+        },
+        /** Poll only while the conversation showing this pill is mounted. */
+        attach: () => {
+          if (attached || disposed) return
+          attached = true
+          void read()
+        },
+        detach: () => {
+          attached = false
+          clearTimer()
+        },
         dispose: () => {
           disposed = true
+          attached = false
           clearTimer()
+          unsubscribePreferences()
           listeners.clear()
           if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility)
           if (typeof window !== 'undefined') window.removeEventListener('focus', onFocus)
@@ -292,75 +410,262 @@ window.__ModuleLoader__.load({
     }
 
     const styles = `
-.cf-root {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  height: 24px;
-  padding: 0 12px;
-  box-sizing: border-box;
+.cf-anchor {
+  display: inline-flex;
   min-width: 0;
-  font-family: var(--dsh-font-family-text, inherit);
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--dsw-alias-label-secondary);
+  font-size: calc(var(--dsh-content-font-size-secondary, 13px) - 1px);
+  line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px));
 }
-.cf-slot {
+.cf-pill {
   display: inline-flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 2px;
-  min-width: 0;
+  gap: 6px;
+  box-sizing: border-box;
   max-width: 100%;
+  padding: 1px 8px;
+  border: none;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  line-height: inherit;
+  white-space: nowrap;
+  cursor: pointer;
 }
-.cf-detail {
-  display: none;
+.cf-pill svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.cf-pill:hover,
+.cf-pill[data-open] {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-secondary);
+}
+.cf-pill:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -1px;
+}
+.cf-amount {
   min-width: 0;
   overflow: hidden;
-  white-space: nowrap;
   text-overflow: ellipsis;
-  color: var(--dsw-alias-label-secondary);
+  border-radius: var(--dsw-radius-xs);
 }
-.cf-slot:hover .cf-detail,
-.cf-slot:focus-within .cf-detail {
-  display: block;
+.cf-amount[data-flash] {
+  animation: cf-flash ${FLASH_MS}ms ease-out;
 }
-.cf-sep {
-  padding: 0 5px;
-  opacity: 0.5;
-}
-.cf-trigger {
-  flex: none;
-  padding: 1px 6px;
-  border-radius: var(--dsw-radius-xs, 4px);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-  color: var(--dsw-alias-label-secondary);
-}
-.cf-trigger[data-stale] {
+.cf-pill[data-stale] .cf-amount {
   opacity: 0.7;
 }
-.cf-slot:hover .cf-trigger,
-.cf-slot:focus-within .cf-trigger {
-  background: var(--dsw-alias-interactive-bg-hover);
+@keyframes cf-flash {
+  0% {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+  100% {
+    background: transparent;
+    color: var(--dsw-alias-label-tertiary);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cf-amount[data-flash] {
+    animation: none;
+  }
+}
+.cf-pop {
+  position: fixed;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 200px;
+  max-width: 280px;
+  padding: 10px 12px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-overlay);
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 18px;
+}
+.cf-pop-head {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 500;
   color: var(--dsw-alias-label-primary);
 }
-.cf-trigger:focus-visible {
+.cf-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  color: var(--dsw-alias-label-secondary);
+}
+.cf-row > span:last-child {
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-primary);
+}
+.cf-note {
+  color: var(--dsw-alias-label-tertiary);
+}
+.cf-settings {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 16px 0;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+}
+.cf-settings-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-right: 48px;
+}
+@media (max-width: 767px) {
+  html:not([data-windows-titlebar]):not([data-platform='darwin']) .cf-settings-text {
+    padding-right: 16px;
+  }
+}
+.cf-settings-title {
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 22px;
+  color: var(--dsw-alias-label-primary);
+}
+.cf-settings-desc {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+.cf-seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-module-platform);
+}
+.cf-seg button {
+  padding: 6px 10px;
+  border: none;
+  border-radius: calc(var(--dsw-radius-md) - 2px);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.cf-seg button[data-selected] {
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+}
+.cf-seg button:hover {
+  color: var(--dsw-alias-label-primary);
+}
+.cf-seg button:focus-visible {
   outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
-  outline-offset: -2px;
+  outline-offset: 1px;
 }
 `
 
     /**
-     * @param {object} props - slot seats plus this plugin's injected reader.
-     * @returns {object | null} the status line, or nothing while no account balance is known.
+     * Coin glyph for the pill, matching the dock's icon slot.
+     * @returns {object} inline SVG.
      */
-    function BalanceStatus(props) {
+    function CoinIcon() {
+      return h('svg', { viewBox: '0 0 16 16', 'aria-hidden': true },
+        h('ellipse', { cx: 8, cy: 11.2, rx: 5.4, ry: 1.9, fill: 'currentColor', opacity: 0.55 }),
+        h('ellipse', { cx: 8, cy: 9.6, rx: 5.4, ry: 1.9, fill: 'currentColor', opacity: 0.75 }),
+        h('ellipse', { cx: 8, cy: 7.9, rx: 5.4, ry: 1.9, fill: 'currentColor', opacity: 0.9 }),
+        h('ellipse', { cx: 8, cy: 6.2, rx: 5.4, ry: 1.9, fill: 'currentColor' }),
+      )
+    }
+
+    /**
+     * @param {object} props - slot seats plus this plugin's injected reader and preferences.
+     * @returns {object | null} the balance pill, or nothing while no balance is known.
+     */
+    function BalancePill(props) {
       const t = props.t
       const reader = props.reader
+      const preferences = props.preferences
       const locale = props.language()
       const [state, setState] = React.useState(reader.getSnapshot())
+      const [prefs, setPrefs] = React.useState(preferences.getSnapshot())
+      const [hovered, setHovered] = React.useState(false)
+      const [focused, setFocused] = React.useState(false)
+      const [pinned, setPinned] = React.useState(false)
+      const [anchor, setAnchor] = React.useState(undefined)
+      const [flash, setFlash] = React.useState(false)
+      const trigger = React.useRef(null)
+      const lastUpdate = React.useRef(state.updatedAt)
+
+      const running = typeof props.useSessionStatus === 'function'
+        ? props.useSessionStatus((statuses) => {
+          const id = props.sessionId
+          return id === undefined ? undefined : statuses.get(id)?.running
+        })
+        : undefined
+
       React.useEffect(() => reader.subscribe(() => setState(reader.getSnapshot())), [reader])
+      React.useEffect(() => preferences.subscribe(() => setPrefs(preferences.getSnapshot())), [preferences])
+      React.useEffect(() => {
+        reader.attach()
+        return () => reader.detach()
+      }, [reader])
+      React.useEffect(() => {
+        reader.setRunning(running === true)
+      }, [reader, running])
+
+      React.useEffect(() => {
+        if (state.updatedAt === undefined || state.updatedAt === lastUpdate.current) return
+        lastUpdate.current = state.updatedAt
+        if (!prefs.flash) return
+        setFlash(true)
+        const timer = setTimeout(() => setFlash(false), FLASH_MS)
+        return () => clearTimeout(timer)
+      }, [state.updatedAt, prefs.flash])
+
+      const open = pinned || hovered || focused
+      const show = () => {
+        const element = trigger.current
+        if (element === null || element === undefined) return
+        const rect = element.getBoundingClientRect()
+        const width = 240
+        const left = Math.min(Math.max(8, rect.left + rect.width - width), window.innerWidth - width - 8)
+        setAnchor({ left, bottom: window.innerHeight - rect.top + 8 })
+      }
+      const close = () => {
+        setPinned(false)
+        setHovered(false)
+        setFocused(false)
+      }
+
+      React.useEffect(() => {
+        if (!open) return
+        const onPointerDown = (event) => {
+          const element = trigger.current
+          if (element !== null && element !== undefined && element.contains(event.target)) return
+          if (event.target instanceof Element && event.target.closest('.cf-pop') !== null) return
+          close()
+        }
+        const onKeyDown = (event) => {
+          if (event.key === 'Escape') close()
+        }
+        document.addEventListener('pointerdown', onPointerDown)
+        document.addEventListener('keydown', onKeyDown)
+        return () => {
+          document.removeEventListener('pointerdown', onPointerDown)
+          document.removeEventListener('keydown', onKeyDown)
+        }
+      }, [open])
 
       if (state.status !== 'ready' && state.status !== 'unavailable') return null
 
@@ -379,15 +684,20 @@ window.__ModuleLoader__.load({
         ? '—'
         : shown.map((entry) => formatUnits(entry.total, symbolFor(entry.currency), locale)).join('  ')
 
-      const parts = []
+      const rows = []
       if (!unavailable) {
-        if (state.identity !== undefined && typeof state.identity.name === 'string' && state.identity.name !== '') {
-          parts.push(state.identity.name)
-        }
         const primary = shown[0].currency
-        parts.push(t('toppedUp') + ' ' + formatUnits(toppedUp.get(primary) ?? 0n, symbolFor(primary), locale))
+        rows.push(h('div', { className: 'cf-row', key: 'topped' },
+          h('span', null, t('toppedUp')),
+          h('span', null, formatUnits(toppedUp.get(primary) ?? 0n, symbolFor(primary), locale)),
+        ))
         const bonus = granted.get(primary) ?? 0n
-        if (bonus !== 0n) parts.push(t('granted') + ' ' + formatUnits(bonus, symbolFor(primary), locale))
+        if (bonus !== 0n) {
+          rows.push(h('div', { className: 'cf-row', key: 'granted' },
+            h('span', null, t('granted')),
+            h('span', null, formatUnits(bonus, symbolFor(primary), locale)),
+          ))
+        }
         if (state.updatedAt !== undefined) {
           let time = ''
           try {
@@ -395,46 +705,169 @@ window.__ModuleLoader__.load({
           } catch {
             time = ''
           }
-          if (time !== '') parts.push(t('updated') + ' ' + time)
+          if (time !== '') {
+            rows.push(h('div', { className: 'cf-row', key: 'updated' },
+              h('span', null, t('updated')),
+              h('span', null, time),
+            ))
+          }
         }
       }
-      if (unavailable || stale) parts.push(t('unavailable'))
-
-      const separated = []
-      parts.forEach((part, index) => {
-        if (index > 0) separated.push(h('span', { key: 'sep' + index, className: 'cf-sep' }, '·'))
-        separated.push(h('span', { key: 'part' + index }, part))
-      })
+      if (unavailable || stale) {
+        rows.push(h('div', { className: 'cf-note', key: 'unavailable' }, t('unavailable')))
+      }
 
       const label = t('title') + ': ' + mainText + (unavailable || stale ? ' · ' + t('unavailable') : '')
-      return h('div', { className: 'cf-root' },
+      const heading = state.status === 'ready' && state.identity !== undefined
+        && typeof state.identity.name === 'string' && state.identity.name !== ''
+        ? state.identity.name
+        : t('title')
+
+      const panel = open && anchor !== undefined
+        ? ReactDOM.createPortal(
+          h('div', {
+            id: PANEL_ID,
+            className: 'cf-pop',
+            role: pinned ? 'dialog' : 'tooltip',
+            'aria-label': t('details'),
+            style: { left: anchor.left + 'px', bottom: anchor.bottom + 'px' },
+          },
+          h('div', { className: 'cf-pop-head' }, heading),
+          rows,
+          ),
+          document.body,
+        )
+        : null
+
+      return h('span', { className: 'cf-anchor' },
         h('style', null, styles),
-        h('span', { className: 'cf-slot' },
-          h('span', { className: 'cf-detail', id: DETAIL_ID }, separated),
-          h('span', {
-            className: 'cf-trigger',
-            role: 'status',
-            tabIndex: 0,
-            'data-stale': stale ? '' : undefined,
-            'aria-describedby': DETAIL_ID,
-            'aria-label': label,
-          }, mainText),
+        h('button', {
+          ref: trigger,
+          type: 'button',
+          className: 'cf-pill',
+          'data-stale': stale ? '' : undefined,
+          'data-open': open ? '' : undefined,
+          'aria-expanded': pinned,
+          'aria-label': label,
+          'aria-describedby': open ? PANEL_ID : undefined,
+          onPointerEnter: () => { setHovered(true); show() },
+          onPointerLeave: () => { setHovered(false) },
+          onFocus: () => { setFocused(true); show() },
+          onBlur: () => { setFocused(false) },
+          onClick: () => { setPinned((value) => !value); show() },
+        },
+        h(CoinIcon),
+        h('span', { className: 'cf-amount', 'data-flash': flash ? '' : undefined }, mainText),
+        ),
+        panel,
+      )
+    }
+
+    /**
+     * One Settings → General selector row.
+     * @param {object} props - localized copy, current value, options, and change callback.
+     * @returns {object} the settings row.
+     */
+    function PreferenceRow(props) {
+      return h('div', { className: 'cf-settings' },
+        h('div', { className: 'cf-settings-text' },
+          h('div', { className: 'cf-settings-title' }, props.title),
+          h('div', { className: 'cf-settings-desc' }, props.description),
+        ),
+        h('div', { className: 'cf-seg', role: 'group', 'aria-label': props.title },
+          props.options.map((option) => h('button', {
+            key: option.id,
+            type: 'button',
+            'data-selected': option.id === props.value ? '' : undefined,
+            'aria-pressed': option.id === props.value,
+            onClick: () => props.onSelect(option.id),
+          }, option.label)),
         ),
       )
+    }
+
+    /** @param {object} props - row seats and injected preferences. @returns {object} refresh-cadence row. */
+    function RefreshRow({ t, preferences, usePreferences }) {
+      const prefs = usePreferences((value) => value)
+      return h('div', null,
+        h('style', null, styles),
+        h(PreferenceRow, {
+          title: t('settings.refresh.title'),
+          description: t('settings.refresh.description'),
+          value: prefs.refresh,
+          options: [
+            { id: 'auto', label: t('settings.refresh.auto') },
+            { id: '5s', label: t('settings.refresh.fast') },
+            { id: '60s', label: t('settings.refresh.slow') },
+          ],
+          onSelect: (id) => preferences.update({ refresh: id }),
+        }),
+      )
+    }
+
+    /** @param {object} props - row seats and injected preferences. @returns {object} highlight row. */
+    function FlashRow({ t, preferences, usePreferences }) {
+      const prefs = usePreferences((value) => value)
+      return h('div', null,
+        h('style', null, styles),
+        h(PreferenceRow, {
+          title: t('settings.flash.title'),
+          description: t('settings.flash.description'),
+          value: prefs.flash ? 'on' : 'off',
+          options: [
+            { id: 'on', label: t('settings.flash.on') },
+            { id: 'off', label: t('settings.flash.off') },
+          ],
+          onSelect: (id) => preferences.update({ flash: id === 'on' }),
+        }),
+      )
+    }
+
+    /**
+     * Preference seat for a Settings row: subscribes the row to the shared document.
+     * @param {object} preferences - shared preference document.
+     * @returns {(selector: (value: object) => unknown) => unknown} selector hook.
+     */
+    function usePreferencesHook(preferences) {
+      return (selector) => {
+        const [value, setValue] = React.useState(preferences.getSnapshot())
+        React.useEffect(() => preferences.subscribe(() => setValue(preferences.getSnapshot())), [preferences])
+        return selector(value)
+      }
     }
 
     return {
       inject: ['slots', 'locale', 'remote', 'remote.account', 'accountUi'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh, en, ru }), 'check-funds: dictionaries')
-        const reader = createReader(ctx)
+        const preferences = createPreferences()
+        const reader = createReader(ctx, preferences)
         ctx.effect(() => () => reader.dispose(), 'check-funds: balance reader')
-        ctx.slots.inject('shell.bottom', () => ctx.slots.register({
-          name: 'shell.bottom',
-          id: 'check-funds',
+        const usePreferences = usePreferencesHook(preferences)
+
+        ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
+          name: 'conversation.composer.dock',
+          id: 'balance',
+          order: 2,
           locale: NS,
-          inject: () => ({ reader, language: () => ctx.locale.getSnapshot().active }),
-        }, BalanceStatus))
+          inject: () => ({ reader, preferences, language: () => ctx.locale.getSnapshot().active }),
+        }, BalancePill))
+
+        ctx.slots.inject('settings.general.item', () => ctx.slots.register({
+          name: 'settings.general.item',
+          id: 'check-funds-refresh',
+          order: 40,
+          locale: NS,
+          inject: () => ({ preferences, usePreferences }),
+        }, RefreshRow))
+
+        ctx.slots.inject('settings.general.item', () => ctx.slots.register({
+          name: 'settings.general.item',
+          id: 'check-funds-flash',
+          order: 41,
+          locale: NS,
+          inject: () => ({ preferences, usePreferences }),
+        }, FlashRow))
       },
     }
   },

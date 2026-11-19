@@ -1,8 +1,8 @@
 {
   "name": "@local/check-funds",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Shows the signed-in account's credit balance in the bottom status bar and reveals the topped-up/granted split on hover.",
+  "description": "Shows the signed-in account's credit balance in the composer status row and reveals the topped-up/granted split on hover.",
   "type": "module",
   "exports": {
     ".": "./index.js",
@@ -23,7 +23,7 @@
     "client": {
       "platform": "web",
       "immediately": true,
-      "inject": ["@deepseek-ai/dsh-client-ui-layout"]
+      "inject": ["@deepseek-ai/dsh-client-ui-conversation", "@deepseek-ai/dsh-client-ui-settings"]
     }
   }
 }

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Credit balance",
-    "description": "Shows the signed-in account's remaining credits in the bottom status bar, for example ¥12.34. Hover or focus the amount to see the topped-up and granted split, the account name, and the last refresh time. The amount comes from the same account balance as Settings → Account and refreshes about once a minute while the window is visible. If a refresh fails, the last amount stays dimmed and the hover text reports it unavailable; — appears only when no balance has been read yet. Nothing appears while signed out."
+    "description": "Shows the signed-in account's remaining credits as a pill in the composer statistics row under the chat, for example ¥12.34. Hover, focus, or click the amount for the topped-up and granted split and the last refresh time. It re-reads every 5 seconds while a task runs and every 60 seconds at rest, stops polling while the window is hidden, and briefly highlights the amount when a new balance arrives. Settings → General offers the refresh cadence and the highlight toggle. Nothing appears while signed out; a failed refresh keeps the last amount marked unavailable, and — appears only before the first reading."
   }
 }
