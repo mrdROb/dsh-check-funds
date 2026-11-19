@@ -1,0 +1,3 @@
+- insert:
+    - id: check-funds
+      name: '@local/check-funds'

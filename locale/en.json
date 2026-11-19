@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Credit balance",
+    "description": "Shows the signed-in account's remaining credits in the bottom status bar, for example ¥12.34. Hover or focus the amount to see the topped-up and granted split, the account name, and the last refresh time. The amount comes from the same account balance as Settings → Account and refreshes about once a minute while the window is visible. If a refresh fails, the last amount stays dimmed and the hover text reports it unavailable; — appears only when no balance has been read yet. Nothing appears while signed out."
+  }
+}
