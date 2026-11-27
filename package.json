@@ -1,8 +1,8 @@
 {
   "name": "@local/check-funds",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
-  "description": "Shows the signed-in account's credit balance in the composer status row and reveals the topped-up/granted split on hover.",
+  "description": "Shows the signed-in account's credit balance in the composer status row, refreshed on click or on a chosen cadence.",
   "type": "module",
   "exports": {
     ".": "./index.js",

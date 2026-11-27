@@ -18,8 +18,8 @@ window.__ModuleLoader__.load({
     const NS = 'check-funds'
     /** Panel the trigger's accessible description points at. */
     const PANEL_ID = 'check-funds-panel'
-    /** Preference document in browser storage. */
-    const PREF_KEY = 'check-funds.preferences'
+    /** Preference document in browser storage; the suffix resets stale cadence choices once. */
+    const PREF_KEY = 'check-funds.preferences.v2'
     /** Refresh cadence while a task runs and while the session is at rest. */
     const FAST_MS = 5 * 1000
     const SLOW_MS = 60 * 1000
@@ -34,10 +34,16 @@ window.__ModuleLoader__.load({
       unavailable: 'Balance unavailable',
       details: 'Balance details',
       'settings.refresh.title': 'Balance refresh',
-      'settings.refresh.description': 'How often the composer balance is re-read. While working polls every 5 seconds during a running task and every 60 seconds at rest.',
+      'settings.refresh.description': 'When to re-read the balance. On click reads once when the pill first appears and then only when you click it — the lightest mode on Platform requests. While working polls every 5 seconds during a running task and every 60 seconds at rest.',
+      'settings.refresh.click': 'On click',
       'settings.refresh.auto': 'While working',
-      'settings.refresh.fast': 'Every 5 s',
-      'settings.refresh.slow': 'Every 60 s',
+      'settings.refresh.fast': '5 s',
+      'settings.refresh.slow': '60 s',
+      'settings.refresh.click.hint': 'Reads once when the pill appears, then only on click',
+      'settings.refresh.auto.hint': 'Every 5 seconds during a task, every 60 seconds at rest',
+      'settings.refresh.fast.hint': 'Every 5 seconds, including at rest',
+      'settings.refresh.slow.hint': 'Every 60 seconds',
+      'refresh.hint': 'Click the amount to refresh',
       'settings.flash.title': 'Balance highlight',
       'settings.flash.description': 'Briefly highlight the amount in the composer when a new balance arrives.',
       'settings.flash.on': 'On',
@@ -51,10 +57,16 @@ window.__ModuleLoader__.load({
       unavailable: '余额不可用',
       details: '余额详情',
       'settings.refresh.title': '余额刷新',
-      'settings.refresh.description': '撰写区余额的重新读取频率。“工作中”会在任务运行时每 5 秒读取一次，空闲时每 60 秒读取一次。',
+      'settings.refresh.description': '何时重新读取余额。“点击时”会在胶囊首次出现时读取一次，之后只在点击时读取——对 Platform 请求最轻量的模式。“工作中”会在任务运行时每 5 秒读取一次，空闲时每 60 秒读取一次。',
+      'settings.refresh.click': '点击时',
       'settings.refresh.auto': '工作中',
-      'settings.refresh.fast': '每 5 秒',
-      'settings.refresh.slow': '每 60 秒',
+      'settings.refresh.fast': '5 秒',
+      'settings.refresh.slow': '60 秒',
+      'settings.refresh.click.hint': '胶囊出现时读取一次，之后仅在点击时读取',
+      'settings.refresh.auto.hint': '任务运行时每 5 秒一次，空闲时每 60 秒一次',
+      'settings.refresh.fast.hint': '每 5 秒一次，空闲时也如此',
+      'settings.refresh.slow.hint': '每 60 秒一次',
+      'refresh.hint': '点击金额即可刷新',
       'settings.flash.title': '余额高亮',
       'settings.flash.description': '新的余额到达时，短暂高亮撰写区中的金额。',
       'settings.flash.on': '开',
@@ -68,18 +80,24 @@ window.__ModuleLoader__.load({
       unavailable: 'Баланс недоступен',
       details: 'Детали баланса',
       'settings.refresh.title': 'Обновление баланса',
-      'settings.refresh.description': 'Как часто перечитывать баланс в композере. «Во время работы» — раз в 5 секунд, пока идёт задача, и раз в 60 секунд в покое.',
-      'settings.refresh.auto': 'Во время работы',
-      'settings.refresh.fast': 'Каждые 5 с',
-      'settings.refresh.slow': 'Каждые 60 с',
+      'settings.refresh.description': 'Когда перечитывать баланс. «По клику» — один раз при появлении пилюли и дальше только по нажатию: самый щадящий режим для запросов к Platform. «В работе» — раз в 5 секунд во время задачи и раз в 60 секунд в покое.',
+      'settings.refresh.click': 'По клику',
+      'settings.refresh.auto': 'В работе',
+      'settings.refresh.fast': '5 с',
+      'settings.refresh.slow': '60 с',
+      'settings.refresh.click.hint': 'Один раз при появлении пилюли, дальше только по нажатию',
+      'settings.refresh.auto.hint': 'Раз в 5 секунд во время задачи, раз в 60 секунд в покое',
+      'settings.refresh.fast.hint': 'Раз в 5 секунд, в том числе в покое',
+      'settings.refresh.slow.hint': 'Раз в 60 секунд',
+      'refresh.hint': 'Нажмите на сумму, чтобы обновить',
       'settings.flash.title': 'Подсветка баланса',
       'settings.flash.description': 'Кратко подсвечивать сумму в композере, когда приходит новый баланс.',
       'settings.flash.on': 'Вкл',
       'settings.flash.off': 'Выкл',
     }
 
-    const REFRESH_MODES = ['auto', '5s', '60s']
-    const DEFAULT_PREFERENCES = { refresh: 'auto', flash: true }
+    const REFRESH_MODES = ['click', 'auto', '5s', '60s']
+    const DEFAULT_PREFERENCES = { refresh: 'click', flash: true }
 
     /** Units of 1e-16 in one currency unit: enough for Platform's 16-decimal wallet strings. */
     const UNIT_SCALE = 16
@@ -258,11 +276,14 @@ window.__ModuleLoader__.load({
         return state.view !== undefined && state.view.status === 'credential-stored' && !state.failed
       }
       const metadata = () => ctx.accountUi.clientMetadata(ctx.locale.getSnapshot().active)
+      const mode = () => preferences.getSnapshot().refresh
+      /** Automatic polling interval, or undefined when the balance is read only on demand. */
       const delay = () => {
-        const mode = preferences.getSnapshot().refresh
-        if (mode === '5s') return FAST_MS
-        if (mode === '60s') return SLOW_MS
-        return running ? FAST_MS : SLOW_MS
+        const current = mode()
+        if (current === '5s') return FAST_MS
+        if (current === '60s') return SLOW_MS
+        if (current === 'auto') return running ? FAST_MS : SLOW_MS
+        return undefined
       }
       const clearTimer = () => {
         if (timer === undefined) return
@@ -272,10 +293,12 @@ window.__ModuleLoader__.load({
       const schedule = () => {
         clearTimer()
         if (disposed || !attached || !visible() || !signedIn()) return
+        const wait = delay()
+        if (wait === undefined) return
         timer = setTimeout(() => {
           timer = undefined
           void read()
-        }, delay())
+        }, wait)
       }
 
       /** Read the balance once, then the display identity when it is still unknown. */
@@ -353,16 +376,18 @@ window.__ModuleLoader__.load({
         if (!disposed) void read()
       }
       const onFocus = () => {
-        if (!disposed && attached) void read()
+        if (!disposed && attached && delay() !== undefined) void read()
       }
       const onVisibility = () => {
         if (disposed) return
         if (document.visibilityState === 'hidden') clearTimer()
-        else if (attached) void read()
+        else if (attached && delay() !== undefined) void read()
       }
       const unsubscribePreferences = preferences.subscribe(() => {
-        if (disposed || !attached) return
+        if (disposed) return
         clearTimer()
+        // On click: a cadence change alone must not spend a request.
+        if (!attached || delay() === undefined) return
         void read()
       })
 
@@ -379,11 +404,11 @@ window.__ModuleLoader__.load({
             listeners.delete(listener)
           }
         },
-        /** A running session tightens the cadence and reads on the transition. */
+        /** A running session tightens an automatic cadence and reads on the transition. */
         setRunning: (next) => {
           if (running === next) return
           running = next
-          if (!attached || disposed) return
+          if (!attached || disposed || delay() === undefined) return
           clearTimer()
           void read()
         },
@@ -391,7 +416,12 @@ window.__ModuleLoader__.load({
         attach: () => {
           if (attached || disposed) return
           attached = true
-          void read()
+          // On click still reads once, so the pill starts with a number; later reads are user-driven.
+          if (snapshot.status === 'idle' || delay() !== undefined) void read()
+        },
+        /** One user-requested read, used by the pill's click. */
+        refresh: () => {
+          if (!disposed) void read()
         },
         detach: () => {
           attached = false
@@ -545,6 +575,8 @@ window.__ModuleLoader__.load({
 }
 .cf-seg {
   display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 2px;
   padding: 2px;
   border-radius: var(--dsw-radius-md);
@@ -716,6 +748,9 @@ window.__ModuleLoader__.load({
       if (unavailable || stale) {
         rows.push(h('div', { className: 'cf-note', key: 'unavailable' }, t('unavailable')))
       }
+      if (prefs.refresh === 'click') {
+        rows.push(h('div', { className: 'cf-note', key: 'hint' }, t('refresh.hint')))
+      }
 
       const label = t('title') + ': ' + mainText + (unavailable || stale ? ' · ' + t('unavailable') : '')
       const heading = state.status === 'ready' && state.identity !== undefined
@@ -754,7 +789,12 @@ window.__ModuleLoader__.load({
           onPointerLeave: () => { setHovered(false) },
           onFocus: () => { setFocused(true); show() },
           onBlur: () => { setFocused(false) },
-          onClick: () => { setPinned((value) => !value); show() },
+          onClick: () => {
+            setPinned(!pinned)
+            show()
+            // A click on the amount is always a request for a fresh reading.
+            reader.refresh()
+          },
         },
         h(CoinIcon),
         h('span', { className: 'cf-amount', 'data-flash': flash ? '' : undefined }, mainText),
@@ -778,6 +818,7 @@ window.__ModuleLoader__.load({
           props.options.map((option) => h('button', {
             key: option.id,
             type: 'button',
+            title: option.hint,
             'data-selected': option.id === props.value ? '' : undefined,
             'aria-pressed': option.id === props.value,
             onClick: () => props.onSelect(option.id),
@@ -796,9 +837,10 @@ window.__ModuleLoader__.load({
           description: t('settings.refresh.description'),
           value: prefs.refresh,
           options: [
-            { id: 'auto', label: t('settings.refresh.auto') },
-            { id: '5s', label: t('settings.refresh.fast') },
-            { id: '60s', label: t('settings.refresh.slow') },
+            { id: 'click', label: t('settings.refresh.click'), hint: t('settings.refresh.click.hint') },
+            { id: 'auto', label: t('settings.refresh.auto'), hint: t('settings.refresh.auto.hint') },
+            { id: '5s', label: t('settings.refresh.fast'), hint: t('settings.refresh.fast.hint') },
+            { id: '60s', label: t('settings.refresh.slow'), hint: t('settings.refresh.slow.hint') },
           ],
           onSelect: (id) => preferences.update({ refresh: id }),
         }),

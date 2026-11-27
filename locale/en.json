@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Credit balance",
-    "description": "Shows the signed-in account's remaining credits as a pill in the composer statistics row under the chat, for example ¥12.34. Hover, focus, or click the amount for the topped-up and granted split and the last refresh time. It re-reads every 5 seconds while a task runs and every 60 seconds at rest, stops polling while the window is hidden, and briefly highlights the amount when a new balance arrives. Settings → General offers the refresh cadence and the highlight toggle. Nothing appears while signed out; a failed refresh keeps the last amount marked unavailable, and — appears only before the first reading."
+    "description": "Shows the signed-in account's remaining credits as a pill in the composer statistics row under the chat, for example ¥12.34. Hover, focus, or click the amount for the topped-up and granted split and the last refresh time. By default it reads once when the pill appears and then only when you click it, which keeps Platform requests rare; Settings → General also offers While working (5 seconds during a task, 60 at rest) and fixed 5/60 second cadences. The amount is briefly highlighted when a new balance arrives. Nothing appears while signed out; a failed refresh keeps the last amount marked unavailable, and — appears only before the first reading."
   }
 }
